@@ -1,0 +1,6 @@
+{
+  "artifact": "taf-trust4-v1.1.10-r1",
+  "schema": "taffish.build/v1",
+  "source_sha256": "d45a61b4d13773c1c6c25044c2071a7f3a138bf0a71f2c46fb59ef15b13cf072",
+  "wrapper_sha256": "4006ed3397c3c52ac964bd0e59fac8f15b8dc97ecd3672dc9e4a961c4b20ce25"
+}
