@@ -42,7 +42,7 @@ def pipeline(*args):
 
 def identity():
     text = run('run-trust4', ok=False)
-    assert 'TRUST4 v1.1.10-r639 usage:' in text, text[:300]
+    assert 'TRUST4 v1.1.11-r660 usage:' in text, text[:300]
     for binary in ('trust4', 'bam-extractor', 'fastq-extractor', 'annotator'):
         result = subprocess.run([binary], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         assert '[OPTIONS]' in result.stdout, (binary, result.stdout[:300])
@@ -51,7 +51,7 @@ def identity():
     for path in (ROOT / 'scripts').glob('*.py'):
         compile(path.read_text(), str(path), 'exec')
     source = (ROOT / 'provenance/source.txt').read_text()
-    assert 'upstream_commit=4032f90b82b3cca6d56aaa7645cc7ee51dd3889c\n' in source
+    assert 'upstream_commit=7083058bbf9ecbe61b57cf029df657389909185e\n' in source
 
 
 def help_checks():
@@ -190,19 +190,47 @@ def references():
         bad_sha = hashlib.sha256(original.read_bytes()).hexdigest()
         assert 'empty selected sequence' in run(*args, '--snapshot', 'empty', '--sha256', bad_sha, '--source-file', original, ok=False)
         assert not Path('db/empty/Homo_sapiens').exists()
+    for token, valid in [('TR(1)-2*01', True), ('TR(1-2*01', False), ('TR()-2*01', False)]:
+        original.write_text(f'>H|{token}|Homo sapiens|F\nAC\n')
+        checksum = hashlib.sha256(original.read_bytes()).hexdigest()
+        result = run(*args, '--snapshot', 'name' + str(valid), '--sha256', checksum,
+                     '--source-file', original, ok=valid)
+        if valid:
+            member = Path('db/nameTrue/Homo_sapiens/reference.fa')
+            assert member.read_text() == f'>{token}\nAC\n'
+        else:
+            assert 'unsafe allele identifier' in result and not Path('db/nameFalse/Homo_sapiens').exists()
     (dest / 'reference.fa').write_text('broken')
     assert 'corrupt' in run(*args, '--verify', ok=False)
     assert not list(Path('db').rglob('.staging-*'))
 
 
+def combinations():
+    cmd = 'combinatorial-barcode-whitelistgen.py'
+    Path('left').write_text('a:1\nb:2\n')
+    Path('right').write_text('x:3\ny:4\n')
+    result = run(cmd, '--input-translate', '--input-translate-delimiter', ':',
+                 '--translate-output', 'map.tsv', 'left', 'right')
+    assert result == '13\n14\n23\n24\n'
+    assert Path('map.tsv').read_text() == 'a-x\t13\na-y\t14\nb-x\t23\nb-y\t24\n'
+    assert 'Error:' in run(cmd, '--translate-output', 'bad', 'left', ok=False)
+    assert not Path('bad').exists()
+
+
 def negative():
+    # The assembler, unlike the single-thread extractor, checks surplus input too.
+    pair = (EXAMPLE / 'example_2.fq').read_bytes()
+    Path('extra.fq').write_bytes(pair + b''.join(pair.splitlines(True)[:4]))
+    error = run('run-trust4', '--noExtraction', '-1', EXAMPLE / 'example_1.fq',
+                '-2', 'extra.fq', '-f', ROOT / 'hg38_bcrtcr.fa', '-o', 'counts', ok=False)
+    assert 'different number of reads' in error and not Path('counts_report.tsv').exists()
     assert 'Unknown parameter' in run('run-trust4', '--unknown-option', ok=False)
     text = run('run-trust4', '-f', ROOT / 'hg38_bcrtcr.fa', '-b', 'missing.bam', '-o', 'missing', ok=False)
     assert text and not Path('missing_report.tsv').exists()
 
 
 MODES = dict(identity=identity, help=help_checks, bam=bam, fastq=fastq, barcode=barcode,
-             postprocess=postprocess, smartseq=smartseq, references=references, negative=negative)
+             postprocess=postprocess, smartseq=smartseq, references=references, combinations=combinations, negative=negative)
 if __name__ == '__main__':
     if len(sys.argv) != 2 or sys.argv[1] not in MODES:
         sys.exit('choose exactly one mode: ' + ', '.join(MODES))

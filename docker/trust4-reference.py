@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """显式准备一个物种的固定 IMGT 参考；不在分析阶段自动下载。"""
 import argparse
+from contextlib import ExitStack
+import ctypes
+import stat
 import fcntl
 import hashlib
 import json
@@ -26,17 +29,49 @@ def digest(path):
     return h.hexdigest()
 
 
+def check_regular(path):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError(f'expected a regular file with one link at {path.name}')
+
+
+def pin_directory(stack, path):
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    stack.callback(os.close, fd)
+    return Path(f'/proc/self/fd/{fd}')
+
+
+def unchanged(path, pinned):
+    if not os.path.samestat(path.lstat(), pinned.stat()):
+        raise ValueError(f'resource path changed during preparation: {path.name}')
+
+
+def publish(source, destination):
+    # Linux RENAME_NOREPLACE protects even a concurrently created empty directory.
+    renameat2 = ctypes.CDLL(None, use_errno=True).renameat2
+    if renameat2(-100, os.fsencode(source), -100, os.fsencode(destination), 1):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), destination.name)
+
+
 def verify(dest, args):
+    for name in ('manifest.json', 'reference.fa', 'NOTICE.txt'):
+        check_regular(dest / name)
     m = json.loads((dest / 'manifest.json').read_text())
-    if (m.get('schema') != 1 or m.get('status') != 'ready'
+    if (not isinstance(m, dict) or type(m.get('schema')) is not int or m['schema'] != 1 or m.get('status') != 'ready'
             or m.get('selection_policy') != SELECTION_POLICY
             or m.get('snapshot') != args.snapshot or m.get('species') != args.species
             or m.get('source_sha256') != args.sha256
             or m.get('reference_sha256') != digest(dest / 'reference.fa')
             or m.get('notice_sha256') != digest(dest / 'NOTICE.txt')
-            or m.get('records', 0) < 1):
+            or m.get('source_url') != URL or m.get('license') != LICENSE
+            or any(type(m.get(key)) is not int or m[key] < 1
+                   for key in ('source_size', 'records', 'bases'))):
         raise ValueError('existing member is incomplete, corrupt, or has a different identity; do not overwrite it')
-    print(f'verified: {dest / "reference.fa"}')
+    data = (dest / 'reference.fa').read_text().splitlines()
+    if (sum(line.startswith('>') for line in data) != m['records']
+            or sum(len(line.replace('.', '')) for line in data if not line.startswith('>')) != m['bases']):
+        raise ValueError('existing member has inconsistent counts')
 
 
 def select(source, output, species):
@@ -67,7 +102,8 @@ def select(source, output, species):
                 if not same:
                     if records and not record_bases:
                         raise ValueError('empty selected sequence; no member installed')
-                    if not re.fullmatch(r'[A-Za-z0-9*._/-]+', gene):
+                    # Preserve the literal parenthesized token found in public headers.
+                    if not re.fullmatch(r'[A-Za-z0-9*._/-]+(?:\([A-Za-z0-9]+\)[A-Za-z0-9*._/-]*)?', gene):
                         raise ValueError('unsafe allele identifier')
                     dst.write('>' + gene + '\n')
                     records += 1
@@ -104,7 +140,9 @@ def main():
     if not re.fullmatch(r'[0-9a-fA-F]{64}', a.sha256):
         p.error('--sha256 requires a complete SHA256')
     a.sha256 = a.sha256.lower()
-    root = a.db_root.resolve()
+    root = a.db_root.absolute()
+    if '..' in root.parts:
+        p.error('use a direct resource path without parent traversal')
     dest = root / a.snapshot / a.species
     plan = dict(schema=1, snapshot=a.snapshot, species=a.species, source_url=URL,
                 selection_policy=SELECTION_POLICY,
@@ -114,31 +152,79 @@ def main():
     if a.dry_run:
         print(json.dumps(plan, indent=2))
         return
-    if dest.exists() or a.verify:
-        verify(dest, a)
-        return
-    if not a.source_file and not a.download:
-        p.error('new installation requires --source-file or explicit --download')
-    # 本工具只管理新建目录；不会递归 chmod/chown 管理员已有路径。
     os.umask(0o022)
-    root.mkdir(parents=True, exist_ok=True)
-    cache = root / '.cache'
-    cache.mkdir(mode=0o700, exist_ok=True)
-    lock = cache / 'prepare.lock'
-    with lock.open('a') as locked:
+    create = bool(a.source_file or a.download) and not a.verify
+    with ExitStack() as stack:
+        # Pin ancestors and keep all writes relative to open directories.
+        base = Path('/')
+        guards = []
+        for name in root.parts[1:]:
+            path = base / name
+            if create:
+                path.mkdir(exist_ok=True)
+            base = pin_directory(stack, path)
+            guards.append((path, base))
+
+        def check_paths():
+            for path, pinned in guards:
+                unchanged(path, pinned)
+
+        parent = base / a.snapshot
+
+        def existing():
+            if not os.path.lexists(parent):
+                return False
+            folder = pin_directory(stack, parent)
+            guards.append((parent, folder))
+            member = folder / a.species
+            if not os.path.lexists(member):
+                return False
+            pinned = pin_directory(stack, member)
+            guards.append((member, pinned))
+            verify(pinned, a)
+            check_paths()
+            print(f'verified: {dest / "reference.fa"}')
+            return True
+
+        if existing():
+            return
+        if a.verify:
+            raise ValueError('prepared member is missing')
+        if not create:
+            p.error('new installation requires --source-file or explicit --download')
+        cache_dir = base / '.cache'
+        cache_dir.mkdir(mode=0o700, exist_ok=True)
+        cache = pin_directory(stack, cache_dir)
+        guards.append((cache_dir, cache))
+        lock = cache / 'prepare.lock'
+        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+
+        def open_private(path):
+            if os.path.lexists(path):
+                check_regular(path)
+            fd = os.open(path, flags, 0o600)
+            stack.callback(os.close, fd)
+            check_regular(path)
+            pinned = Path(f'/proc/self/fd/{fd}')
+            unchanged(path, pinned)
+            return fd, pinned
+
+        locked, lockfile = open_private(lock)
+        guards.append((lock, lockfile))
         try:
             fcntl.flock(locked, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ValueError('another preparation holds the lock; retry after it finishes') from None
-        if dest.exists():
-            verify(dest, a)
+        check_paths()
+        if existing():
             return
-        if shutil.disk_usage(root).free < 64 * 1024 * 1024:
+        if shutil.disk_usage(base).free < 64 * 1024 * 1024:
             raise ValueError('less than 64 MiB free in resource root')
         original = cache / (a.sha256 + '.fasta')
-        if original.exists():
+        if os.path.lexists(original):
+            check_regular(original)
             if digest(original) != a.sha256:
-                raise ValueError(f'corrupt verified cache: {original}; quarantine this exact file before retrying')
+                raise ValueError(f'corrupt verified cache: {original.name}; quarantine this exact file before retrying')
         elif a.source_file:
             if digest(a.source_file) != a.sha256:
                 raise ValueError('source checksum mismatch; nothing installed')
@@ -148,22 +234,32 @@ def main():
                 shutil.copyfile(a.source_file, part)
                 if digest(part) != a.sha256:
                     raise ValueError('source changed during import')
-                part.replace(original)
+                check_paths()
+                publish(part, original)
             finally:
                 part.unlink(missing_ok=True)
         else:
             part = cache / (a.sha256 + '.part')
-            result = subprocess.run(['curl', '--fail', '--location', '--proto', '=https',
-                                     '--proto-redir', '=https', '--retry', '3', '--retry-delay', '5',
-                                     '--connect-timeout', '30', '--max-time', '600', '--continue-at', '-',
-                                     '--output', str(part), URL])
-            if result.returncode:
-                raise ValueError(f'download failed ({result.returncode}); partial retained at {part}. If server refuses resume, quarantine that exact file and retry; no alternate mirror or access-control bypass.')
-            if digest(part) != a.sha256:
-                raise ValueError(f'download checksum mismatch (the URL can change); quarantine {part} and obtain an approved snapshot identity')
-            part.replace(original)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=dest.parent, prefix='.staging-') as stage_name:
+            fd, partial = open_private(part)
+            if digest(partial) != a.sha256:
+                # Keep the lock held even if the parent is interrupted during curl.
+                result = subprocess.run(['curl', '--disable', '--fail', '--location', '--proto', '=https',
+                                         '--proto-redir', '=https', '--retry', '3', '--retry-delay', '5',
+                                         '--connect-timeout', '30', '--max-time', '600', '--continue-at', '-',
+                                         '--output', str(partial), URL], pass_fds=(locked, fd))
+                if result.returncode:
+                    raise ValueError(f'download failed ({result.returncode}); partial retained at .cache/{part.name}. If server refuses resume, quarantine that exact file and retry.')
+            check_paths()
+            unchanged(part, partial)
+            check_regular(part)
+            if digest(partial) != a.sha256:
+                raise ValueError(f'download checksum mismatch (the URL can change); quarantine .cache/{part.name} and obtain an approved snapshot identity')
+            publish(part, original)
+        check_paths()
+        parent.mkdir(exist_ok=True)
+        folder = pin_directory(stack, parent)
+        guards.append((parent, folder))
+        with tempfile.TemporaryDirectory(dir=folder, prefix='.staging-') as stage_name:
             stage = Path(stage_name)
             records, bases = select(original, stage / 'reference.fa', a.species)
             shutil.copyfile('/opt/trust4/licenses/THIRD-PARTY-NOTICES.txt', stage / 'NOTICE.txt')
@@ -174,8 +270,13 @@ def main():
             for file in stage.iterdir():
                 file.chmod(0o644)
             stage.chmod(0o755)
-            stage.rename(dest)
-        verify(dest, a)
+            verify(stage, a)
+            check_paths()
+            if digest(original) != a.sha256:
+                raise ValueError('source changed during preparation')
+            publish(stage, folder / a.species)
+        if not existing():
+            raise ValueError('prepared member disappeared')
 
 
 if __name__ == '__main__':

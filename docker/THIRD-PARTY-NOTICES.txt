@@ -1,12 +1,14 @@
-TRUST4 TAFFISH packaging 1.1.10-r1: Apache-2.0 (app repository LICENSE).
+TRUST4 TAFFISH packaging 1.1.11-r1: Apache-2.0 (app repository LICENSE).
 TRUST4 upstream: MIT, Copyright (c) 2018 Li Song and X. Shirley Liu.
 See TRUST4-MIT.txt for the complete notice.
 The statically linked SAMtools 0.1.19 libbam: MIT, Genome Research Ltd.
 See SAMtools-MIT.txt for the complete notice; the SAMtools CLI is not bundled.
+Bundled header and library notices (including klib and BGZF under MIT and
+RAZF under the two-clause BSD terms) are retained in component-notices.txt.
 Debian runtime component licenses remain in /usr/share/doc and /usr/share/common-licenses.
 
-Source: https://github.com/liulab-dfci/TRUST4/tree/4032f90b82b3cca6d56aaa7645cc7ee51dd3889c
-Source archive SHA256: b63ed6658d50262fcd2c7c093d75a88a625e066e9d3f44acee744db4b452f274
+Source: https://github.com/liulab-dfci/TRUST4/tree/7083058bbf9ecbe61b57cf029df657389909185e
+Source archive SHA256: e66042a3085558ff1a4525b133fa29d20f09a62379425c356db8279292ec6110
 The only installed script edit moves trust-cluster.py's existing Python shebang
 from line 3 to line 1. No scientific algorithm was modified.
 Build flags omit debug symbols; -fcommon is used for the old SAMtools library.
@@ -16,7 +18,7 @@ gene lists are copied unchanged from the pinned TRUST4 source. Their checksums
 are in /opt/trust4/provenance/references.sha256. TRUST4 reformatted IMGT data.
 IMGT (international ImMunoGeneTics information system), Montpellier, France:
 Copyright IMGT 1995-2026. IMGT data are available under CC BY 4.0 as of 1 July 2026,
-according to https://www.imgt.org/about/termsofuse.php (checked 24 September 2026).
+according to https://www.imgt.org/about/termsofuse.php (checked 25 December 2026).
 License: https://creativecommons.org/licenses/by/4.0/
 Automated access: https://www.imgt.org/IMGTinformation/botpolicy.php
 No claim of endorsement is made; trademarks and IMGT tools are not relicensed.
