@@ -8,6 +8,18 @@ TRUST4 reconstructs T-cell and B-cell receptor sequences from bulk or single-cel
 
 **[Installation](#installation) · [Data and Databases](#data-and-databases) · [Quick Start](#quick-start) · [Usage](#usage) · [Inputs and Outputs](#inputs-and-outputs) · [Technical Details](#technical-details) · [Citation](#license-and-citation)**
 
+## What's Included
+
+**TRUST4 1.1.11** includes human and mouse receptor reference files. Select a program after the TAFFISH launcher.
+
+- **Reconstruction and annotation** include `run-trust4`, `trust4`, `bam-extractor`, `fastq-extractor` and `annotator`. For BAM input, use `run-trust4`. Direct `trust4` rejects its advertised `-b` option.
+- **Reports and statistics** include `trust-simplerep.pl`, `trust-airr.pl`, `airr-imgtgap.py`, `trust-cluster.py` and `trust-stats.py`. The statistics script groups by amino acid even when given `--ntaa nt`.
+- **Barcode utilities** include `trust-barcoderep.pl`, `barcoderep-expand.py`, `barcoderep-filter.py`, `trust-barcoderep-to-10X.pl` and `combinatorial-barcode-whitelistgen.py`.
+- **Assembly scripts** include `GetFullLengthAssembly.pl` and `FilterAnnotatedAssembly.pl`. The latter accepts legacy input only.
+- **Reference tools** include `BuildDatabaseFa.pl` and `trust4-reference` for separately managed data. The legacy `BuildImgtAnnot.pl` and `BuildImgtVquestAnnot.pl` download mutable data and can leave partial files.
+
+Use a fresh directory. `run-trust4` can overwrite results, and `--clean 2` can delete old files. `trust-smartseq.pl` can replace reports after a child failure and delete existing `tmp_smartseq_*` files during cleanup. Verify outputs even after a successful exit.
+
 ## Installation
 
 New to TAFFISH? [Install TAFFISH](https://github.com/taffish/taffish-docs/blob/main/en/quick-start.en.md#install-taffish) and prepare a supported container backend first.
