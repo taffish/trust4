@@ -8,7 +8,7 @@ TRUST4 is developed by the [TRUST4 project](https://github.com/liulab-dfci/TRUST
 
 **TAFFISH Tool** · `trust4` · `1.1.11-r1`
 
-📖 **Usage guide** — Explore commands and parameters on [TAFFISH Hub](https://taffish.github.io/en/apps/trust4/1.1.11-r1/).\
+📖 **Usage guide** — See how to install and use this version on [TAFFISH Hub](https://taffish.github.io/en/apps/trust4/1.1.11-r1/).\
 📦 **Container images** — Available on [Docker Hub](https://hub.docker.com/r/taffish/trust4) and [GHCR](https://github.com/taffish/trust4/pkgs/container/trust4).
 
 **[Installation](#installation) · [Data and Databases](#data-and-databases) · [Quick Start](#quick-start) · [Usage](#usage) · [Inputs and Outputs](#inputs-and-outputs) · [Technical Details](#technical-details) · [Citation](#license-and-citation)**
